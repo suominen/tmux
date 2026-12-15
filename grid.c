@@ -1322,7 +1322,7 @@ grid_string_cells_code(const struct grid_cell *lastgc,
 		    (lastattr & attrs[i].mask)) ||
 		    (lastgc->us != 8 && gc->us == 8)) {
 			s[n++] = 0;
-			lastattr &= GRID_ATTR_CHARSET;
+			lastattr = 0;
 			break;
 		}
 	}
@@ -1371,20 +1371,6 @@ grid_string_cells_code(const struct grid_cell *lastgc,
 	grid_string_cells_add_code(buf, len, n, s, newc, oldc, nnewc, noldc,
 	    flags);
 
-	/* Append shift in/shift out if needed. */
-	if ((attr & GRID_ATTR_CHARSET) && !(lastattr & GRID_ATTR_CHARSET)) {
-		if (flags & GRID_STRING_ESCAPE_SEQUENCES)
-			strlcat(buf, "\\016", len); /* SO */
-		else
-			strlcat(buf, "\016", len);  /* SO */
-	}
-	if (!(attr & GRID_ATTR_CHARSET) && (lastattr & GRID_ATTR_CHARSET)) {
-		if (flags & GRID_STRING_ESCAPE_SEQUENCES)
-			strlcat(buf, "\\017", len); /* SI */
-		else
-			strlcat(buf, "\017", len);  /* SI */
-	}
-
 	/* Add hyperlink if changed. */
 	if (sc != NULL && sc->hyperlinks != NULL && lastgc->link != gc->link) {
 		if (hyperlinks_get(sc->hyperlinks, gc->link, &uri, &id, NULL)) {
@@ -1405,7 +1391,7 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 {
 	struct grid_cell	 gc;
 	static struct grid_cell	 lastgc1;
-	const char		*data;
+	const char		*data, *acs;
 	char			*buf, code[8192];
 	size_t			 len, off, size, codelen;
 	u_int			 xx, end;
@@ -1437,6 +1423,14 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 		if (gc.flags & GRID_FLAG_PADDING)
 			continue;
 
+		/* Write ACS as UTF-8, so the character set is never changed. */
+		acs = NULL;
+		if (gc.attr & GRID_ATTR_CHARSET) {
+			if (gc.data.size == 1)
+				acs = tty_acs_get(NULL, gc.data.data[0]);
+			gc.attr &= ~GRID_ATTR_CHARSET;
+		}
+
 		if (lastgc != NULL && (flags & GRID_STRING_WITH_SEQUENCES)) {
 			grid_string_cells_code(*lastgc, &gc, code, sizeof code,
 			    flags, s, &has_link);
@@ -1448,6 +1442,9 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 		if (gc.flags & GRID_FLAG_TAB) {
 			data = "\t";
 			size = 1;
+		} else if (acs != NULL) {
+			data = acs;
+			size = strlen(acs);
 		} else {
 			data = gc.data.data;
 			size = gc.data.size;
